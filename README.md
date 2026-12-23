@@ -41,7 +41,7 @@ an app with its own section. Your content, mailboxes and data stay on your
 server, in one SQLite file you can back up and move.
 
 **See it running:** [johal.in](https://johal.in) is a live install with
-235,102 posts and 14 sites, plus its own mail server, on one small VPS
+235,101 posts and 14 sites, plus its own mail server, on one small VPS
 ([figures below](#a-live-install--johalin)).
 
 ## What it looks like
@@ -147,7 +147,7 @@ Every app below lives in the same binary and the same console. The
 
 | Part | State | Notes |
 |---|---|---|
-| Website, blog and Halcyon, editor, SEO | Production | johal.in's 235,102 posts |
+| Website, blog and Halcyon, editor, SEO | Production | johal.in's 235,101 posts |
 | Many sites from one install (VayuDomains) | Production | 14 sites on johal.in |
 | VayuMail: sending, receiving, IMAP and POP3, DKIM, PGP | Production | johal.in's mail server. Whether mail reaches the big providers also depends on your server's IP reputation and reverse DNS, which no software controls |
 | VayuShield | Production | Protecting johal.in. It does not absorb volumetric floods, and says so |
@@ -214,18 +214,18 @@ also publishes a signed binary with its checksum; how to verify it is in
 | | |
 |---|---|
 | **Site** | [johal.in](https://johal.in) |
-| **Version** | 3.18.42 |
-| **Published posts** | 235,102, in one SQLite database |
-| **Sites** | 14 across `johal.in` and `vayupress.com`: 3 blogs, 10 hand-built sites, 1 business template |
+| **Version** | 3.18.53 |
+| **Published posts** | 235,101, in one SQLite database |
+| **Sites** | 14 across `johal.in` and `vayupress.com`: 2 blogs, 11 custom sites, 1 business template |
 | **Also running** | Its mail server (SMTP, IMAP, POP3, DKIM, WKD) and VayuShield |
 | **Hardware** | One Contabo VPS 10. It is the tested configuration, not a minimum |
 
-Read through the install's own connector on 15 November 2026.
+Read through the install's own connector on 24 December 2026.
 
 | Measured | Figure | When |
 |---|---|---|
-| PageSpeed, home, mobile: Performance · Accessibility · Best Practices · SEO | 98 · 100 · 100 · 100 | 27 September 2026 |
-| PageSpeed, home, desktop | 100 · 100 · 100 · 100 | 27 September 2026 |
+| PageSpeed, home, mobile: Performance · Accessibility · Best Practices · SEO · Agentic Browsing | 100 · 100 · 100 · 100 · 3/3 | 24 December 2026 |
+| PageSpeed, home, desktop | 100 · 100 · 100 · 100 · 3/3 | 24 December 2026 |
 | Time to first byte, Iowa to the server | 156–161 ms | 27–28 July 2026 (Cloudflare Synthetic Monitoring) |
 
 Each figure is dated because each is a snapshot. How they were measured, the
