@@ -6,7 +6,11 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
-## [Unreleased]
+## [3.18.53] — 2026-12-23
+
+Outbound fetches now refuse the whole `0.0.0.0/8` network and
+special-purpose IPv4-embedded IPv6 destinations. Direct dependencies and
+the Go toolchain are current, and the plugin package builds on Windows.
 
 ### Changed
 
