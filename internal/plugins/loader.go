@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/johalputt/vayupress/internal/logging"
 	"github.com/johalputt/vayupress/internal/vcb"
@@ -152,8 +151,11 @@ func private(path string, dir bool) error {
 	case fi.Mode().Perm()&0o022 != 0:
 		return fmt.Errorf("%s may be written by others (mode %04o)", path, fi.Mode().Perm())
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("%s is owned by uid %d, not by this server or root", path, st.Uid)
+	// The uid check lives behind a build tag (loader_owner_unix.go): a single
+	// owning uid is a Unix idea, and asking for one unconditionally was what
+	// stopped this package from compiling on Windows at all.
+	if uid, other := ownedByOther(fi); other {
+		return fmt.Errorf("%s is owned by uid %d, not by this server or root", path, uid)
 	}
 	return nil
 }

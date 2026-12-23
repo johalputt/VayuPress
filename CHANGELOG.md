@@ -8,6 +8,27 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ## [Unreleased]
 
+### Changed
+
+- **Direct dependencies updated.** Coraza v3.9.0, pkcs7
+  `v0.0.0-20261207145846-7cfcfa4eef35`, maxminddb v2.10.1, parquet-go
+  v0.34.1, goldmark v2.2.1 and lyrebird
+  `v0.0.0-20261217175654-0b5d00a0abb2` are the latest releases within their
+  current major versions.
+
+### Fixed
+
+- **The plugin package builds on Windows.** The ownership check used the
+  Unix-only `syscall.Stat_t` in a file shared by every platform. It now lives
+  behind build tags: Unix keeps the same owner check, while Windows keeps the
+  symlink and mode-bit checks.
+
+### Security
+
+- **Go 1.27.5.** The pinned toolchain moves from 1.27.4 to 1.27.5, the
+  release that fixes the standard-library flaws the vulnerability scan
+  reports in `net/http`, `encoding/json` and `mime/multipart`.
+
 ## [3.18.52] — 2026-11-23
 
 The shared attacker list's hub address shows, and can be changed, in Shield

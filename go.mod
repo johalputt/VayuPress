@@ -7,7 +7,7 @@ go 1.27.3
 // happens to have installed — decides the compiler, and anyone checking out the
 // tag gets the same one. Bump it deliberately: govulncheck fails the build if a
 // pinned toolchain carries a known stdlib CVE.
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	blitiri.com.ar/go/spf v1.6.0
@@ -15,8 +15,8 @@ require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/corazawaf/coraza-coreruleset/v4 v4.25.0
-	github.com/corazawaf/coraza/v3 v3.8.2
-	github.com/digitorus/pkcs7 v0.0.0-20261104125046-a476de3098e4
+	github.com/corazawaf/coraza/v3 v3.9.0
+	github.com/digitorus/pkcs7 v0.0.0-20261207145846-7cfcfa4eef35
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/emersion/go-msgauth v0.7.1
 	github.com/emersion/go-vcard v0.1.0
@@ -27,15 +27,15 @@ require (
 	github.com/graphql-go/graphql v0.8.1
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/oschwald/maxminddb-golang/v2 v2.10.0
-	github.com/parquet-go/parquet-go v0.34.0
+	github.com/oschwald/maxminddb-golang/v2 v2.10.1
+	github.com/parquet-go/parquet-go v0.34.1
 	github.com/phuslu/iploc v1.0.20261215
 	github.com/rs/cors v1.11.1
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/teambition/rrule-go v1.8.2
-	github.com/yuin/goldmark/v2 v2.2.0
+	github.com/yuin/goldmark/v2 v2.2.1
 	gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/goptlib v1.7.0
-	gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird v0.0.0-20261104192811-59ac7e400c38
+	gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird v0.0.0-20261217175654-0b5d00a0abb2
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0

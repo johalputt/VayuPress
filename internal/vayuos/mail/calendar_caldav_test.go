@@ -43,7 +43,7 @@ func remoteCalDAV(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.PutCalendarObject(context.Background(), davCal+"board.ics", cal); err != nil {
+	if _, err := c.PutCalendarObject(context.Background(), davCal+"board.ics", cal, nil); err != nil {
 		t.Fatal(err)
 	}
 	return srv
