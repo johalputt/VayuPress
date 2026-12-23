@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -334,10 +335,12 @@ func SafeTransport(opts TransportOptions) *http.Transport {
 }
 
 // IsPrivateOrReservedIP reports whether ip must never be the target of a
-// server-side outbound connection (loopback, link-local, multicast,
-// unspecified, RFC1918/ULA private, cloud metadata endpoints, CGNAT, Class-E,
-// and other reserved ranges). Exported so callers share one definition rather
-// than maintaining drift-prone copies. A nil IP is treated as blocked.
+// server-side outbound connection: loopback, link-local, multicast, unspecified,
+// RFC1918/ULA private, 0.0.0.0/8, cloud metadata endpoints, CGNAT, documentation
+// and benchmarking ranges, Class-E and other special-purpose ranges. IPv4
+// addresses embedded in IPv4-mapped, NAT64 or 6to4 IPv6 forms take the IPv4
+// decision. Exported so callers share one definition rather than maintaining
+// drift-prone copies. A nil IP is treated as blocked.
 func IsPrivateOrReservedIP(ip net.IP) bool { return isPrivateOrReservedIP(ip) }
 
 // Get fetches rawURL with the SSRF guard, scheme allowlist, size cap, and time
@@ -459,52 +462,89 @@ func validatePublicHost(ctx context.Context, host string) error {
 	return fmt.Errorf("%w: host %q has no public address", ErrBlockedAddress, host)
 }
 
-// reservedV4 holds IPv4 ranges that net.IP.IsPrivate does not flag but which a
-// guarded fetch must still refuse.
-var reservedV4 = func() []*net.IPNet {
-	var nets []*net.IPNet
-	for _, s := range []string{
-		"100.64.0.0/10", // carrier-grade NAT (RFC 6598)
-		"192.0.0.0/24",  // IETF protocol assignments (RFC 6890)
-		"198.18.0.0/15", // benchmarking (RFC 2544)
-		"240.0.0.0/4",   // reserved / Class E (RFC 1112)
-	} {
-		if _, n, err := net.ParseCIDR(s); err == nil {
-			nets = append(nets, n)
-		}
-	}
-	return nets
-}()
+// blockedV4 is the complete IPv4 side of the policy rather than a supplement to
+// net.IP's convenience methods. Those methods miss 0.0.0.0/8 ("this network",
+// RFC 1122) entirely: 0.0.0.1 and 0.1.2.3 pass IsLoopback and IsPrivate, yet on
+// Linux connect to the local host. The table also covers documentation ranges
+// that have no public destination, so a URL cannot use one as a scanner target.
+var blockedV4 = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this network" (RFC 1122)
+	netip.MustParsePrefix("10.0.0.0/8"),      // private-use (RFC 1918)
+	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space; includes 100.100.100.200 metadata
+	netip.MustParsePrefix("127.0.0.0/8"),     // loopback (RFC 1122)
+	netip.MustParsePrefix("169.254.0.0/16"),  // link-local; includes 169.254.169.254 metadata
+	netip.MustParsePrefix("172.16.0.0/12"),   // private-use (RFC 1918)
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation (TEST-NET-1)
+	netip.MustParsePrefix("192.88.99.0/24"),  // deprecated 6to4 relay anycast
+	netip.MustParsePrefix("192.168.0.0/16"),  // private-use (RFC 1918)
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking (RFC 2544)
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation (TEST-NET-2)
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (TEST-NET-3)
+	netip.MustParsePrefix("224.0.0.0/4"),     // multicast
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved / Class E
+}
+
+// blockedV6 holds non-public IPv6 ranges with no ordinary web role. IPv4-mapped
+// addresses are unmapped first; NAT64 and 6to4 are checked below because their
+// decision depends on the IPv4 address they embed.
+var blockedV6 = []netip.Prefix{
+	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use IPv4 translation (RFC 8215)
+	netip.MustParsePrefix("100::/64"),       // discard-only (RFC 6666)
+	netip.MustParsePrefix("100:0:0:1::/64"), // dummy prefix (RFC 9780)
+	netip.MustParsePrefix("2001::/23"),      // IETF protocol assignments, incl. Teredo
+	netip.MustParsePrefix("2001:db8::/32"),  // documentation
+	netip.MustParsePrefix("3fff::/20"),      // documentation (RFC 9637)
+	netip.MustParsePrefix("5f00::/16"),      // SRv6 SIDs (RFC 9602)
+	netip.MustParsePrefix("fc00::/7"),       // unique-local
+	netip.MustParsePrefix("fe80::/10"),      // link-local
+	netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
+	netip.MustParsePrefix("ff00::/8"),       // multicast
+}
+
+var nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
+var sixToFour = netip.MustParsePrefix("2002::/16")
 
 // isPrivateOrReservedIP reports whether ip is one we must never connect to from
-// a guarded fetch: loopback, link-local, multicast, unspecified, RFC1918/ULA
-// private, or a known cloud metadata endpoint. A nil IP is treated as blocked.
+// a guarded fetch. A nil or malformed IP is blocked. IPv4-mapped addresses take
+// the IPv4 decision; NAT64 and 6to4 take the decision of the IPv4 they embed.
 func isPrivateOrReservedIP(ip net.IP) bool {
-	if ip == nil {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsPrivate() {
+	return blockedAddr(addr)
+}
+
+func blockedAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
 		return true
 	}
-	// Cloud metadata services (AWS/GCP/Azure IMDS, Alibaba).
-	if ip.Equal(net.ParseIP("169.254.169.254")) || ip.Equal(net.ParseIP("100.100.100.200")) {
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return inPrefixes(blockedV4, addr)
+	}
+	if inPrefixes(blockedV6, addr) {
 		return true
 	}
-	// Ranges ip.IsPrivate() does not cover but which must never be reachable:
-	// carrier-grade NAT (100.64.0.0/10), IETF protocol assignments
-	// (192.0.0.0/24), benchmarking (198.18.0.0/15), and reserved/Class-E
-	// (240.0.0.0/4). These can front internal infrastructure.
-	if v4 := ip.To4(); v4 != nil {
-		for _, cidr := range reservedV4 {
-			if cidr.Contains(v4) {
-				return true
-			}
+	a := addr.As16()
+	switch {
+	case nat64WellKnown.Contains(addr):
+		// NAT64 (RFC 6052): the final four bytes are the IPv4 destination.
+		return blockedAddr(netip.AddrFrom4([4]byte{a[12], a[13], a[14], a[15]}))
+	case sixToFour.Contains(addr):
+		// 6to4 (RFC 3056): bytes 2..5 carry the IPv4 destination.
+		return blockedAddr(netip.AddrFrom4([4]byte{a[2], a[3], a[4], a[5]}))
+	}
+	return false
+}
+
+func inPrefixes(prefixes []netip.Prefix, addr netip.Addr) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
 		}
-	}
-	// IPv6 unique-local addresses (fc00::/7).
-	if v6 := ip.To16(); v6 != nil && ip.To4() == nil && (v6[0]&0xfe) == 0xfc {
-		return true
 	}
 	return false
 }

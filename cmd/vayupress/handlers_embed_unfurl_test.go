@@ -2,7 +2,13 @@
 
 package main
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 // TestDetectVideoEmbed verifies that video detection matches the provider host
 // by exact equality after URL parsing — never as an unanchored substring — so a
@@ -43,5 +49,26 @@ func TestDetectVideoEmbed(t *testing.T) {
 				t.Errorf("expected embed src for %s, got empty", tc.url)
 			}
 		})
+	}
+}
+
+func TestHandleEmbedUnfurlRejectsZeroNetworkAndTransitionAddresses(t *testing.T) {
+	a := &App{}
+	for _, target := range []string{
+		"http://127.0.0.1/",
+		"http://0.0.0.1/",
+		"http://0.1.2.3/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://[64:ff9b::7f00:1]/",
+		"http://[2002:7f00:1::1]/",
+	} {
+		body, _ := json.Marshal(map[string]string{"url": target})
+		req := httptest.NewRequest("POST", "/api/v1/admin/embed/unfurl", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		a.handleEmbedUnfurl(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("unfurl %q: status = %d, want 400; body = %s", target, rec.Code, rec.Body.String())
+		}
 	}
 }

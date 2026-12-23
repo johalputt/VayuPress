@@ -54,6 +54,22 @@ func TestCreateValidation(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsZeroNetworkAndTransitionAddresses(t *testing.T) {
+	s := newTestStore(t, nil)
+	ctx := context.Background()
+	for _, target := range []string{
+		"http://0.0.0.1/hook",
+		"http://0.1.2.3/hook",
+		"http://[::ffff:127.0.0.1]/hook",
+		"http://[64:ff9b::7f00:1]/hook",
+		"http://[2002:7f00:1::1]/hook",
+	} {
+		if _, err := s.Create(ctx, target, "", []string{"article.created.v1"}); err == nil {
+			t.Errorf("Create(%q) accepted a blocked destination", target)
+		}
+	}
+}
+
 func TestDispatchSignsAndDelivers(t *testing.T) {
 	var hits int32
 	var gotSig, gotEvent string

@@ -8,8 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestSafeTransportEgressKillSwitch verifies the Tor-Space anti-leak chokepoint
@@ -38,13 +41,26 @@ func TestIsPrivateOrReservedIP(t *testing.T) {
 		"169.254.169.254", "100.100.100.200", "0.0.0.0", "224.0.0.1",
 		"fe80::1", "fc00::1", "fd12:3456::1",
 		"100.64.0.1", "192.0.0.1", "198.18.0.1", "240.0.0.1",
+		"0.0.0.1", "0.1.2.3", "0.255.255.255",
+		"::ffff:0.0.0.1", "::ffff:127.0.0.1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::7f00:1",
+		"2002:7f00:1::1", "2002:a00:1::1", "2001::1", "::127.0.0.1",
+		"fec0::1", "2001:db8::1", "100::1", "3fff::1", "5f00::1",
+		"100:0:0:1::1", "ff02::1", "192.0.2.1", "198.51.100.1",
+		"203.0.113.1", "192.88.99.1",
 	}
 	for _, s := range blocked {
 		if !isPrivateOrReservedIP(net.ParseIP(s)) {
 			t.Errorf("expected %s to be blocked", s)
 		}
 	}
-	allowed := []string{"8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:2800:220:1::1"}
+	allowed := []string{
+		"8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:2800:220:1::1",
+		"::ffff:8.8.8.8",
+		// Public IPv4 embedded in a well-known NAT64 or 6to4 prefix is not a
+		// private destination and must remain reachable on a NAT64/6to4 host.
+		"64:ff9b::808:808", "2002:808:808::1",
+	}
 	for _, s := range allowed {
 		if isPrivateOrReservedIP(net.ParseIP(s)) {
 			t.Errorf("expected %s to be allowed", s)
@@ -52,6 +68,15 @@ func TestIsPrivateOrReservedIP(t *testing.T) {
 	}
 	if !isPrivateOrReservedIP(nil) {
 		t.Error("nil IP must be treated as blocked")
+	}
+	if !isPrivateOrReservedIP(net.IP{0, 0, 0, 1}) {
+		t.Error("a 4-byte 0.0.0.1 address must be blocked")
+	}
+	if isPrivateOrReservedIP(net.IP{8, 8, 8, 8}) {
+		t.Error("a 4-byte public address must be allowed")
+	}
+	if !isPrivateOrReservedIP(net.IP{1, 2, 3}) {
+		t.Error("a malformed IP must be treated as blocked")
 	}
 }
 
@@ -92,6 +117,45 @@ func TestGetRejectsPrivateHost(t *testing.T) {
 	_, err := c.Get(context.Background(), srv.URL) // 127.0.0.1 — must be blocked
 	if err == nil {
 		t.Fatal("expected SSRF block for loopback host, got nil")
+	}
+}
+
+func TestZeroNetworkIsRefusedBeforeReachingLoopback(t *testing.T) {
+	var accepted atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("loopback reached"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			accepted.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tr := SafeTransport(TransportOptions{DialTimeout: 2 * time.Second})
+	for _, host := range []string{"0.0.0.1", "0.1.2.3", "::ffff:127.0.0.1"} {
+		_, err := tr.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if !errors.Is(err, ErrBlockedAddress) {
+			t.Errorf("dial %s: err = %v, want ErrBlockedAddress", host, err)
+		}
+	}
+
+	c := New(Options{Timeout: 2 * time.Second})
+	for _, u := range []string{
+		"http://0.0.0.1:" + strconv.Itoa(port) + "/",
+		"http://0.1.2.3:" + strconv.Itoa(port) + "/",
+		"http://[::ffff:127.0.0.1]:" + strconv.Itoa(port) + "/",
+	} {
+		if _, err := c.Get(ctx, u); !errors.Is(err, ErrBlockedAddress) {
+			t.Errorf("Get(%q): err = %v, want ErrBlockedAddress", u, err)
+		}
+	}
+	if n := accepted.Load(); n != 0 {
+		t.Fatalf("the loopback listener accepted %d connection(s); the guard let a zero-network address through", n)
 	}
 }
 
@@ -234,7 +298,7 @@ func TestTorEgressRoutesInsteadOfBlocking(t *testing.T) {
 // connection, and a scheme off the list is too.
 func TestPostIsGuardedLikeGet(t *testing.T) {
 	c := New(Options{})
-	for _, u := range []string{"http://127.0.0.1/unsubscribe", "http://10.0.0.1/x", "file:///etc/passwd"} {
+	for _, u := range []string{"http://127.0.0.1/unsubscribe", "http://0.0.0.1/x", "http://10.0.0.1/x", "file:///etc/passwd"} {
 		if _, err := c.Post(context.Background(), u, "application/x-www-form-urlencoded", []byte("a=b")); !errors.Is(err, ErrBlockedAddress) {
 			t.Errorf("Post(%q): %v, want ErrBlockedAddress", u, err)
 		}

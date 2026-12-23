@@ -68,13 +68,23 @@ func TestHandleMediaImportRejectsPrivateURL(t *testing.T) {
 	config.Cfg.MediaDir = t.TempDir()
 	a := &App{}
 
-	body, _ := json.Marshal(map[string]string{"url": "http://169.254.169.254/latest/meta-data/"})
-	req := httptest.NewRequest("POST", "/api/v1/admin/media/import", bytes.NewReader(body))
-	rec := httptest.NewRecorder()
-	a.handleMediaImport(rec, req)
+	for _, target := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1/",
+		"http://0.0.0.1/",
+		"http://0.1.2.3/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://[64:ff9b::7f00:1]/",
+		"http://[2002:7f00:1::1]/",
+	} {
+		body, _ := json.Marshal(map[string]string{"url": target})
+		req := httptest.NewRequest("POST", "/api/v1/admin/media/import", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		a.handleMediaImport(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("metadata URL import: status = %d, want 400", rec.Code)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("import %q: status = %d, want 400; body = %s", target, rec.Code, rec.Body.String())
+		}
 	}
 }
 

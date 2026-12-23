@@ -19,6 +19,10 @@ func TestPublicIPsPrefersV6AndFiltersPrivate(t *testing.T) {
 		{IP: net.ParseIP("192.168.1.10")},        // private — filtered
 		{IP: net.ParseIP("2606:50c0:8000::153")}, // public v6
 		{IP: net.ParseIP("169.254.169.254")},     // metadata — filtered
+		{IP: net.ParseIP("0.0.0.1")},             // this network — filtered
+		{IP: net.ParseIP("0.1.2.3")},             // this network — filtered
+		{IP: net.ParseIP("64:ff9b::7f00:1")},     // NAT64 of loopback — filtered
+		{IP: net.ParseIP("2002:7f00:1::1")},      // 6to4 of loopback — filtered
 	}
 	got := publicIPs(ips)
 	if len(got) != 2 {
@@ -94,11 +98,11 @@ func TestDohLookupIPsFiltersAnswers(t *testing.T) {
 	// query type answered in kind. The production dohClient refuses loopback
 	// destinations by design, so the parser test swaps in a plain transport.
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("type") == "28" { // AAAA query — answer empty
-			_, _ = w.Write([]byte(`{"Answer":[]}`))
+		if r.URL.Query().Get("type") == "28" {
+			_, _ = w.Write([]byte(`{"Answer":[{"name":"api.github.com.","type":28,"data":"2606:50c0:8000::153"},{"name":"api.github.com.","type":28,"data":"64:ff9b::808:808"},{"name":"api.github.com.","type":28,"data":"2002:808:808::1"},{"name":"api.github.com.","type":28,"data":"64:ff9b::7f00:1"},{"name":"api.github.com.","type":28,"data":"2002:7f00:1::1"}]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"Answer":[{"name":"api.github.com.","type":1,"data":"140.82.121.5"},{"name":"api.github.com.","type":1,"data":"192.168.0.9"},{"name":"api.github.com.","type":1,"data":"169.254.169.254"}]}`))
+		_, _ = w.Write([]byte(`{"Answer":[{"name":"api.github.com.","type":1,"data":"140.82.121.5"},{"name":"api.github.com.","type":1,"data":"192.168.0.9"},{"name":"api.github.com.","type":1,"data":"169.254.169.254"},{"name":"api.github.com.","type":1,"data":"0.0.0.1"},{"name":"api.github.com.","type":1,"data":"0.1.2.3"},{"name":"api.github.com.","type":1,"data":"::ffff:0.0.0.1"}]}`))
 	}))
 	defer stub.Close()
 	savedEndpoints := dohEndpoints
@@ -114,8 +118,18 @@ func TestDohLookupIPsFiltersAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dohLookupIPs: %v", err)
 	}
-	if len(ips) != 1 || ips[0].String() != "140.82.121.5" {
-		t.Fatalf("ips = %v, want only the public 140.82.121.5", ips)
+	got := map[string]bool{}
+	for _, ip := range ips {
+		got[ip.String()] = true
+	}
+	for _, want := range []string{"140.82.121.5", "2606:50c0:8000::153", "64:ff9b::808:808", "2002:808:808::1"} {
+		if !got[want] {
+			t.Errorf("ips = %v, missing public address %s", ips, want)
+		}
+		delete(got, want)
+	}
+	if len(got) != 0 {
+		t.Errorf("ips = %v, kept blocked addresses: %v", ips, got)
 	}
 }
 

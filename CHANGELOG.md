@@ -25,6 +25,15 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ### Security
 
+- **Server-side fetches refuse the whole `0.0.0.0/8` network and
+  special-purpose IPv4-embedded IPv6 destinations.** The shared
+  `internal/safefetch` guard treated addresses such as `0.0.0.1` as public,
+  although Linux routes them to the local host. It now classifies the
+  special-purpose IPv4 ranges in one table, applies the IPv4 decision to
+  IPv4-mapped addresses, and checks the IPv4 embedded in NAT64 and 6to4
+  addresses; Teredo, local-use NAT64 and deprecated site-local ranges are
+  refused. **Reported by Rein.**
+
 - **Go 1.27.5.** The pinned toolchain moves from 1.27.4 to 1.27.5, the
   release that fixes the standard-library flaws the vulnerability scan
   reports in `net/http`, `encoding/json` and `mime/multipart`.

@@ -92,6 +92,11 @@ func TestEmbedURLDoesNotLeakWhatTheServerFoundOutThere(t *testing.T) {
 		"https://10.0.0.1/",              // RFC1918 — refused by policy
 		"https://169.254.169.254/latest", // cloud metadata — refused by policy
 		"https://[::1]/",                 // loopback v6
+		"https://0.0.0.1/",               // "this network" — loopback on Linux
+		"https://0.1.2.3/",               // ditto
+		"https://[::ffff:127.0.0.1]/",    // IPv4-mapped loopback
+		"https://[64:ff9b::7f00:1]/",     // NAT64-embedded loopback
+		"https://[2002:7f00:1::1]/",      // 6to4-embedded loopback
 		"https://no-such-host.invalid/",  // DNS failure
 	}
 
