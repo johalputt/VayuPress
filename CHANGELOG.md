@@ -6,6 +6,19 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A helper update now re-applies a changed Tier-2 firewall script
+  automatically.** The helper compares the installed firewall script against a
+  root-owned digest of the script last applied. A helper upgrade that changes
+  the firewall therefore reloads the kernel rules once even when the Tier-2
+  table is already active, instead of leaving the old rules in place until an
+  operator runs the script or toggles Tier 2. A missing digest after upgrading
+  from an older helper also triggers the one catch-up apply; an unchanged
+  script does not cause repeated reloads.
+
 ## [3.18.56] — 2026-12-27
 
 ### Fixed

@@ -65,6 +65,13 @@ SITES_ENABLED="${VAYUSHIELD_SITES_ENABLED:-/etc/nginx/sites-enabled}"
 
 LIB_DIR="${VAYUSHIELD_LIB_DIR:-/usr/local/lib/vayushield}"
 FIREWALL="${LIB_DIR}/vayushield-firewall.sh"
+# The digest of the firewall script last applied while Tier 2 is active.
+# Root-owned: this is the agent's own record of what is in the kernel, not a
+# flag the unprivileged app can write. A helper upgrade replaces FIREWALL; when
+# the digest no longer matches, reconcile_tier2 must reapply even though the
+# table already exists. Without this, a new firewall script is installed but
+# the old rules stay in the kernel until an operator toggles Tier 2.
+TIER2_APPLIED="${LIB_DIR}/tier2.applied.sha256"
 NGINX_CONF_SRC="${LIB_DIR}/nginx-vayushield.conf"
 NGINX_CONF_DST="${VAYUSHIELD_NGINX_DST:-/etc/nginx/conf.d/vayushield.conf}"
 POLL="${VAYUSHIELD_POLL_SECONDS:-5}"
@@ -590,15 +597,27 @@ reconcile_cdnallow() {
 }
 
 reconcile_tier2() {
-  local want=0 active=0
+  local want=0 active=0 drift=0 current="" applied=""
   [ -f "${CONTROL_DIR}/tier2.want" ] && want=1
   nft list table inet vayushield >/dev/null 2>&1 && active=1
-  if [ "$want" = 1 ] && [ "$active" = 0 ]; then
+  if [ -f "$FIREWALL" ]; then
+    current="$(sha256sum "$FIREWALL" 2>/dev/null | awk '{print $1}')"
+  fi
+  [ -r "$TIER2_APPLIED" ] && applied="$(cat "$TIER2_APPLIED" 2>/dev/null || true)"
+  if [ "$want" = 1 ] && [ "$active" = 1 ] && [ -n "$current" ] && [ "$applied" != "$current" ]; then
+    drift=1
+  fi
+  if [ "$want" = 1 ] && { [ "$active" = 0 ] || [ "$drift" = 1 ]; }; then
     write_state tier2 applying
     if [ -f "$FIREWALL" ]; then
       if bash "$FIREWALL" apply >"${CONTROL_DIR}/tier2.log" 2>&1; then
         write_state tier2 active
         clear_reason tier2
+        if [ -n "$current" ]; then
+          printf '%s\n' "$current" >"$TIER2_APPLIED" 2>/dev/null || true
+        else
+          rm -f "$TIER2_APPLIED" 2>/dev/null || true
+        fi
       else
         write_state tier2 error
         write_reason tier2 "${CONTROL_DIR}/tier2.log"
@@ -611,6 +630,7 @@ reconcile_tier2() {
     write_state tier2 removing
     bash "$FIREWALL" remove >/dev/null 2>&1 || true
     write_state tier2 inactive
+    rm -f "$TIER2_APPLIED" 2>/dev/null || true
   elif [ "$active" = 1 ]; then
     write_state tier2 active
   else
