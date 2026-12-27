@@ -172,7 +172,7 @@ jobs:
 
       - name: Commit refreshed screenshots
         # `inputs` is null on `schedule` events, so a bare inputs.commit guard
-        # would capture fresh PNGs every two hours and silently discard them.
+        # would capture fresh PNGs on every daily run and silently discard them.
         # Scheduled runs always commit; manual dispatch keeps its toggle.
         if: ${{ github.event_name == 'schedule' || inputs.commit }}
         run: |
