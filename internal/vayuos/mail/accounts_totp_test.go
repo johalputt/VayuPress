@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -57,6 +59,40 @@ func TestSetTOTPSecretRefusesAnEnabledFactor(t *testing.T) {
 	// factor, and must not silently succeed on an already-enabled account.
 	if err := s.EnableTOTP(ctx, email); !errors.Is(err, ErrTOTPEnabled) {
 		t.Fatalf("EnableTOTP on an enabled factor returned %v, want ErrTOTPEnabled", err)
+	}
+}
+
+func TestConcurrentTOTPBeginNeverTouchesEnabledFactor(t *testing.T) {
+	s, ctx := totpAccountStore(t)
+	const email = "dana@example.com"
+	if err := s.SetTOTPSecret(ctx, email, "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableTOTP(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.TOTPStatus(ctx, email)
+
+	const workers = 8
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- s.SetTOTPSecret(ctx, email, fmt.Sprintf("REPLACEMENTSECRET%d", i))
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, ErrTOTPEnabled) {
+			t.Errorf("concurrent begin returned %v, want ErrTOTPEnabled", err)
+		}
+	}
+	after, enabled := s.TOTPStatus(ctx, email)
+	if !enabled || after != before {
+		t.Errorf("a concurrent begin changed an enabled factor: enabled=%v secret_changed=%v", enabled, after != before)
 	}
 }
 
