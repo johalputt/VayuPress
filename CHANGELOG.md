@@ -6,6 +6,24 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
+## [3.18.54] — 2026-12-27
+
+Mailbox two-factor enrolment now keeps an enabled factor intact and respects
+the mailbox handover boundary.
+
+### Security
+
+- **A member session can no longer disable or replace an enabled mailbox TOTP
+  factor through `totp/begin`.** The member begin endpoint called
+  `SetTOTPSecret` without a code check or an enabled-factor check; the store
+  then overwrote the secret and set `totp_enabled=0`. `SetTOTPSecret` is now an
+  enrolment-only conditional write that refuses an enabled factor with
+  `ErrTOTPEnabled`, and `EnableTOTP` only completes a pending enrolment.
+  Member and operator TOTP handlers return 409 for an enabled factor and never
+  expose or consume a replacement secret/code from a refused request. TOTP
+  mutations also respect the existing handed-over mailbox guard.
+  **Reported by Ugur Celik (`ucsurf`).**
+
 ## [3.18.53] — 2026-12-23
 
 Outbound fetches now refuse the whole `0.0.0.0/8` network and
