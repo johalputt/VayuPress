@@ -131,6 +131,36 @@ func TestLimitersAreReachableAndCoverBothFamilies(t *testing.T) {
 	}
 }
 
+// TestWebLimitDefaultsHaveHeadroomForRealBrowsers pins the false-positive that
+// a real visitor hit with the old 64 / 50-per-second / 100-burst defaults: the
+// source was not in any ban set and the app was healthy, yet the kernel dropped
+// its web connections. Multi-tab browsers and shared CGNAT/NAT addresses can
+// legitimately hold more than a handful of connections to one origin.
+func TestWebLimitDefaultsHaveHeadroomForRealBrowsers(t *testing.T) {
+	src := readFirewallScript(t)
+	for _, c := range []struct {
+		name    string
+		pattern string
+		min     int
+	}{
+		{"CONN_LIMIT", `(?m)^CONN_LIMIT=([0-9]+)`, 512},
+		{"NEW_CONN_RATE", `(?m)^NEW_CONN_RATE="([0-9]+)/second"`, 200},
+		{"NEW_CONN_BURST", `(?m)^NEW_CONN_BURST=([0-9]+)`, 400},
+	} {
+		m := regexp.MustCompile(c.pattern).FindStringSubmatch(src)
+		if len(m) != 2 {
+			t.Fatalf("could not parse %s from the firewall defaults", c.name)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("parse %s=%q: %v", c.name, m[1], err)
+		}
+		if n < c.min {
+			t.Errorf("%s is %d; want at least %d so normal multi-tab/CGNAT visitors are not dropped", c.name, n, c.min)
+		}
+	}
+}
+
 // TestNoGlobalSynLimiter — the removed rule rate-limited SYNs GLOBALLY and then
 // dropped the remainder, so anyone willing to emit more than the threshold put
 // the chain into its drop state and every NEW visitor was dropped in-kernel

@@ -48,9 +48,16 @@ MAIL_PORTS="${MAIL_PORTS-{ 25, 110, 143, 465, 587, 993, 995 \}}"
 APP_PORT="${APP_PORT-${PORT:-8080}}"
 
 # --- Tunables (per source IP) -------------------------------------------------
-CONN_LIMIT=64            # max concurrent connections per IP
-NEW_CONN_RATE="50/second" # new-connection rate per IP
-NEW_CONN_BURST=100        # burst above the rate before dropping
+# These are the last-resort per-source ceilings below VayuShield's application
+# limits, sized for a real browser rather than one small peer. A multi-tab
+# browser, a household/office NAT, or a shared carrier CGNAT address can hold
+# many concurrent connections and open a burst of new ones while loading
+# several sites at once. The old 64 / 50-per-second / 100-burst defaults dropped
+# such visitors in the kernel before nginx could answer; the ceiling still
+# bounds a single source while leaving normal use quiet.
+CONN_LIMIT=512             # max concurrent connections per IP
+NEW_CONN_RATE="200/second" # new-connection rate per IP
+NEW_CONN_BURST=400         # burst above the rate before dropping
 
 # Mail gets its own budget, deliberately not the web one. Two reasons, and the
 # second is the important one:

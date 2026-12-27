@@ -6,6 +6,19 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **Tier-2 firewall per-IP limits no longer drop normal browsers or shared NAT
+  addresses.** A real visitor whose address was not banned was timing out on
+  direct hosted sites because the kernel web meters allowed only 64 concurrent
+  connections and 50 new connections/second (burst 100) per source. Multi-tab
+  browsers and carrier CGNAT/mobile addresses can exceed those ceilings
+  legitimately. The defaults are now 512 concurrent, 200 new connections/second
+  with a burst of 400; the Cloudflare allowlist, SYN cookies, mail meters and
+  all other protections are unchanged.
+
 ## [3.18.55] — 2026-12-27
 
 Mailbox holders keep control of their own TOTP factor after handover, and the
