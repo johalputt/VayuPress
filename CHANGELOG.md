@@ -6,7 +6,20 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
-## [Unreleased]
+## [3.18.55] — 2026-12-27
+
+Mailbox holders keep control of their own TOTP factor after handover, and the
+README screenshots refresh once a day.
+
+### Fixed
+
+- **A handed-over or private mailbox holder can manage their own TOTP again.**
+  v3.18.54 applied the handover refusal to the member TOTP endpoints and the
+  generic store methods, which also blocked the mailbox's legitimate holder.
+  Handover restricts the operator, not the holder. The member portal now uses
+  explicit holder-authority store paths for begin, verify and current-code
+  disable, while the operator store methods and operator handler keep their
+  handover refusal. This is a follow-up to the v3.18.54 TOTP fix.
 
 ### Changed
 
