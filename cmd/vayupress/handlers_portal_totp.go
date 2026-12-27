@@ -20,9 +20,9 @@ package main
 // the same-origin dashboard fetch, matching the sibling member POST routes
 // (avatar, ads, mailbox claim). Disabling requires the current code so a stolen
 // session cannot silently strip the second factor; begin is only for a new
-// enrolment and refuses an already-enabled factor for the same reason. A member
-// who has lost their authenticator recovers via the operator (VayuOS → mailbox
-// → disable 2FA).
+// enrolment and refuses an already-enabled factor for the same reason. Handover
+// restricts the operator, not the holder: a member can still manage this
+// factor after a mailbox has been handed over.
 
 import (
 	"encoding/json"
@@ -67,15 +67,12 @@ func (a *App) memberOwnMailbox(r *http.Request) (email string, ok bool) {
 // data: image so an authenticator app can add the account by scanning. It
 // refuses an enabled factor; replacing one requires the current-code disable
 // step first, and the store's conditional UPDATE enforces that under a race.
+// The member session is the mailbox holder, so handover does not refuse it.
 func (a *App) handleMemberTOTPBegin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	email, ok := a.memberOwnMailbox(r)
 	if !ok {
 		writeAPIError(w, r, http.StatusForbidden, "no-mailbox", "Two-factor is available once you have a VayuMail address", "")
-		return
-	}
-	if a.vayuMail.IsHandedOver(email) {
-		writeMemberTOTPError(w, r, vmail.ErrHandedOverAccount, "")
 		return
 	}
 	accts := a.vayuMail.Accounts()
@@ -88,7 +85,7 @@ func (a *App) handleMemberTOTPBegin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusInternalServerError, "secret-error", "Could not start 2FA setup", "")
 		return
 	}
-	if err := accts.SetTOTPSecret(r.Context(), email, secret); err != nil {
+	if err := accts.SetTOTPSecretAsHolder(r.Context(), email, secret); err != nil {
 		writeMemberTOTPError(w, r, err, "Could not start 2FA setup")
 		return
 	}
@@ -114,10 +111,6 @@ func (a *App) handleMemberTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accts := a.vayuMail.Accounts()
-	if a.vayuMail.IsHandedOver(email) {
-		writeMemberTOTPError(w, r, vmail.ErrHandedOverAccount, "")
-		return
-	}
 	secret, enabled := accts.TOTPStatus(r.Context(), email)
 	if enabled {
 		writeMemberTOTPError(w, r, vmail.ErrTOTPEnabled, "")
@@ -137,7 +130,7 @@ func (a *App) handleMemberTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusBadRequest, "bad-code", "That code has already been used — try the next one", "")
 		return
 	}
-	if err := accts.EnableTOTP(r.Context(), email); err != nil {
+	if err := accts.EnableTOTPAsHolder(r.Context(), email); err != nil {
 		writeMemberTOTPError(w, r, err, "Could not enable 2FA")
 		return
 	}
@@ -147,8 +140,8 @@ func (a *App) handleMemberTOTPVerify(w http.ResponseWriter, r *http.Request) {
 
 // handleMemberTOTPDisable turns 2FA off for the member's own mailbox. It requires
 // the current 6-digit code so a hijacked session cannot silently remove the
-// second factor; a member who lost their authenticator disables it via the
-// operator instead.
+// second factor. A member who has lost their authenticator recovers via the
+// operator only while the mailbox is not handed over.
 func (a *App) handleMemberTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	email, ok := a.memberOwnMailbox(r)
@@ -170,10 +163,6 @@ func (a *App) handleMemberTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, http.StatusOK, map[string]string{"status": "disabled"})
 		return
 	}
-	if a.vayuMail.IsHandedOver(email) {
-		writeMemberTOTPError(w, r, vmail.ErrHandedOverAccount, "")
-		return
-	}
 	step, ok := totp.MatchAt(secret, strings.TrimSpace(body.Code), time.Now())
 	if !ok {
 		writeAPIError(w, r, http.StatusBadRequest, "bad-code", "Enter your current 6-digit code to turn 2FA off", "")
@@ -185,7 +174,7 @@ func (a *App) handleMemberTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusBadRequest, "bad-code", "That code has already been used — try the next one", "")
 		return
 	}
-	if err := accts.DisableTOTP(r.Context(), email); err != nil {
+	if err := accts.DisableTOTPAsHolder(r.Context(), email); err != nil {
 		writeMemberTOTPError(w, r, err, "Could not disable 2FA")
 		return
 	}
@@ -194,17 +183,14 @@ func (a *App) handleMemberTOTPDisable(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeMemberTOTPError turns a mailbox-store refusal into the status the member
-// UI can act on. The store, not this mapping, is the security control: both
-// this endpoint and the operator's mailbox panel call the same guarded store
-// methods, so a race or a second caller cannot use a different rule.
+// UI can act on. The store, not this mapping, is the security control: the
+// holder path uses the AsHolder methods, while the operator path keeps the
+// handover-guarded methods, so neither can route around its own rule.
 func writeMemberTOTPError(w http.ResponseWriter, r *http.Request, err error, fallback string) {
 	switch {
 	case errors.Is(err, vmail.ErrTOTPEnabled):
 		writeAPIError(w, r, http.StatusConflict, "totp-enabled",
 			"Two-factor authentication is already on. Enter a current code to turn it off before changing authenticator.", "")
-	case errors.Is(err, vmail.ErrHandedOverAccount):
-		writeAPIError(w, r, http.StatusForbidden, "mailbox-handed-over",
-			"This mailbox has been handed over; its two-factor settings cannot be changed here.", "")
 	default:
 		writeAPIError(w, r, http.StatusInternalServerError, "store-error", fallback, "")
 	}

@@ -845,8 +845,23 @@ func (s *AccountStore) RequireDeviceApproval(ctx context.Context, email string) 
 // never replaced or disabled here. Without that condition a hijacked member
 // session could POST the member begin endpoint and swap the factor for its own
 // authenticator without the current code that DisableTOTP demands.
+//
+// This is the operator path and refuses a handed-over mailbox. The member
+// portal, having proved the caller holds the mailbox, uses
+// SetTOTPSecretAsHolder: handover restricts the operator, not the holder.
 func (s *AccountStore) SetTOTPSecret(ctx context.Context, email, secret string) error {
-	if s.IsHandedOver(email) {
+	return s.setTOTPSecret(ctx, email, secret, false)
+}
+
+// SetTOTPSecretAsHolder is SetTOTPSecret for the mailbox's own holder. The
+// caller must already have authenticated the holder (the member portal
+// resolves the signed-in member's own mailbox); handover does not block it.
+func (s *AccountStore) SetTOTPSecretAsHolder(ctx context.Context, email, secret string) error {
+	return s.setTOTPSecret(ctx, email, secret, true)
+}
+
+func (s *AccountStore) setTOTPSecret(ctx context.Context, email, secret string, asHolder bool) error {
+	if !asHolder && s.IsHandedOver(email) {
 		return ErrHandedOverAccount
 	}
 	if s.db == nil {
@@ -882,8 +897,19 @@ func (s *AccountStore) SetTOTPSecret(ctx context.Context, email, secret string) 
 }
 
 // EnableTOTP marks 2FA active for an account whose enrolment is still pending.
+// It is the operator path and refuses a handed-over mailbox.
 func (s *AccountStore) EnableTOTP(ctx context.Context, email string) error {
-	if s.IsHandedOver(email) {
+	return s.enableTOTP(ctx, email, false)
+}
+
+// EnableTOTPAsHolder completes the holder's own pending enrolment. The caller
+// must already have authenticated the holder; handover does not block it.
+func (s *AccountStore) EnableTOTPAsHolder(ctx context.Context, email string) error {
+	return s.enableTOTP(ctx, email, true)
+}
+
+func (s *AccountStore) enableTOTP(ctx context.Context, email string, asHolder bool) error {
+	if !asHolder && s.IsHandedOver(email) {
 		return ErrHandedOverAccount
 	}
 	if s.db == nil {
@@ -927,15 +953,25 @@ func (s *AccountStore) totpEnabledFor(ctx context.Context, email string) (bool, 
 	return enabled == 1, nil
 }
 
-// DisableTOTP turns 2FA off and clears the stored secret.
+// DisableTOTP turns 2FA off and clears the stored secret. This is the operator
+// path; a handed-over mailbox refuses it because clearing the second factor is
+// one of the moves that made "we cannot get into your account" false: the
+// operator resets the password, clears the code, and signs in. Refusing it here
+// as well as in the panel protects the other handlers and the CLI above the
+// store.
 func (s *AccountStore) DisableTOTP(ctx context.Context, email string) error {
-	// SEVERANCE (ADR-0152 D4). Clearing a handed-over mailbox's second factor is
-	// one of the two moves that made "we cannot get into your account" false: the
-	// operator resets the password, clears the code, and signs in. The store
-	// refuses it rather than the handler, because there are two handlers and a
-	// CLI, and a refusal that lives in one of them is a refusal somebody routes
-	// around without meaning to.
-	if s.IsHandedOver(email) {
+	return s.disableTOTP(ctx, email, false)
+}
+
+// DisableTOTPAsHolder clears the holder's own second factor. The member portal
+// calls it only after the session proves the holder and a current code is
+// verified. Handover restricts the operator, not the holder.
+func (s *AccountStore) DisableTOTPAsHolder(ctx context.Context, email string) error {
+	return s.disableTOTP(ctx, email, true)
+}
+
+func (s *AccountStore) disableTOTP(ctx context.Context, email string, asHolder bool) error {
+	if !asHolder && s.IsHandedOver(email) {
 		return ErrHandedOverAccount
 	}
 	if s.db == nil {

@@ -164,22 +164,57 @@ func TestMemberTOTPEnrolmentStillWorksWhenDisabled(t *testing.T) {
 	}
 }
 
-func TestMemberTOTPRefusesHandedOverMailbox(t *testing.T) {
+func TestMemberTOTPWorksForHandedOverMailbox(t *testing.T) {
 	a, cookie := memberTOTPTestApp(t)
 	const email = "boss@example.com"
-	if err := a.vayuMail.Accounts().HandOver(context.Background(), email, "operator", ""); err != nil {
+	accts := a.vayuMail.Accounts()
+	if err := accts.HandOver(context.Background(), email, "operator", ""); err != nil {
 		t.Fatal(err)
 	}
+
 	rec := httptest.NewRecorder()
 	a.handleMemberTOTPBegin(rec, memberTOTPReq(http.MethodPost, "/api/v1/members/totp/begin", "", cookie))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("begin on a handed-over mailbox returned %d, want %d; body=%s", rec.Code, http.StatusForbidden, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("holder begin on a handed-over mailbox returned %d; body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "mailbox-handed-over") {
-		t.Errorf("handover refusal body does not name the state: %s", rec.Body.String())
+	var begun struct {
+		Secret string `json:"secret"`
+		URI    string `json:"uri"`
+		QR     string `json:"qr"`
 	}
-	if secret, enabled := a.vayuMail.Accounts().TOTPStatus(context.Background(), email); secret != "" || enabled {
-		t.Errorf("handed-over mailbox gained TOTP state: secret=%v enabled=%v", secret != "", enabled)
+	if err := json.Unmarshal(rec.Body.Bytes(), &begun); err != nil {
+		t.Fatal(err)
+	}
+	if begun.Secret == "" || begun.URI == "" || begun.QR == "" {
+		t.Fatalf("holder begin on a handed-over mailbox returned an incomplete enrolment: %+v", begun)
+	}
+
+	code, err := totp.GenerateAt(begun.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	a.handleMemberTOTPVerify(rec, memberTOTPReq(http.MethodPost, "/api/v1/members/totp/verify",
+		`{"code":"`+code+`"}`, cookie))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("holder verify on a handed-over mailbox returned %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if _, enabled := accts.TOTPStatus(context.Background(), email); !enabled {
+		t.Fatal("holder verify did not enable TOTP on a handed-over mailbox")
+	}
+
+	code, err = totp.GenerateAt(begun.Secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	a.handleMemberTOTPDisable(rec, memberTOTPReq(http.MethodPost, "/api/v1/members/totp/disable",
+		`{"code":"`+code+`"}`, cookie))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("holder disable on a handed-over mailbox returned %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if _, enabled := accts.TOTPStatus(context.Background(), email); enabled {
+		t.Error("holder disable did not turn TOTP off on a handed-over mailbox")
 	}
 }
 

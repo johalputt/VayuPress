@@ -145,6 +145,55 @@ func TestSetTOTPSecretRefusesHandedOverMailbox(t *testing.T) {
 	}
 }
 
+func TestHandedOverMailboxHolderManagesTOTP(t *testing.T) {
+	s := handoverDB(t)
+	var err error
+	s, err = NewAccountStore(s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDefaultDomain("studio.test")
+	ctx := context.Background()
+	const email = "holder@studio.test"
+	if err := s.Create(ctx, email, "hash", "Holder", "mailbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HandOver(ctx, email, "operator", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// The operator path still refuses a handed-over mailbox.
+	if err := s.SetTOTPSecret(ctx, email, "JBSWY3DPEHPK3PXP"); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("operator SetTOTPSecret on a handed-over mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+	if err := s.EnableTOTP(ctx, email); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("operator EnableTOTP on a handed-over mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+	if err := s.DisableTOTP(ctx, email); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("operator DisableTOTP on a handed-over mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+
+	// The holder can still begin, enable and disable their own factor.
+	if err := s.SetTOTPSecretAsHolder(ctx, email, "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatalf("holder begin on a handed-over mailbox: %v", err)
+	}
+	if secret, enabled := s.TOTPStatus(ctx, email); secret == "" || enabled {
+		t.Fatalf("after holder begin: secret=%v enabled=%v, want pending", secret != "", enabled)
+	}
+	if err := s.EnableTOTPAsHolder(ctx, email); err != nil {
+		t.Fatalf("holder verify on a handed-over mailbox: %v", err)
+	}
+	if _, enabled := s.TOTPStatus(ctx, email); !enabled {
+		t.Fatal("holder verify did not enable TOTP on a handed-over mailbox")
+	}
+	if err := s.DisableTOTPAsHolder(ctx, email); err != nil {
+		t.Fatalf("holder disable on a handed-over mailbox: %v", err)
+	}
+	if _, enabled := s.TOTPStatus(ctx, email); enabled {
+		t.Fatal("holder disable did not turn TOTP off on a handed-over mailbox")
+	}
+}
+
 func TestTOTPEnrolmentStillWorksWhenDisabled(t *testing.T) {
 	s, ctx := totpAccountStore(t)
 	const email = "dana@example.com"
