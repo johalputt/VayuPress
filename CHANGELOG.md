@@ -6,6 +6,14 @@ Format: [Added / Changed / Deprecated / Fixed / Security / Upgrade Notes / Ethic
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **README screenshots refresh once a day.** The scheduled `screenshots`
+  workflow now runs at 00:23 UTC daily instead of every two hours; manual
+  dispatch remains available.
+
 ## [3.18.54] — 2026-12-27
 
 Mailbox two-factor enrolment now keeps an enabled factor intact and respects

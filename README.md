@@ -56,7 +56,7 @@ server, in one SQLite file you can back up and move.
 | *VayuShield* | *VayuAnalytics* |
 
 The screenshots are retaken from a fresh install by the
-[screenshots workflow](.github/workflows/screenshots.yml) every two hours.
+[screenshots workflow](.github/workflows/screenshots.yml) once a day at 00:23 UTC.
 
 ## Why VayuPress
 

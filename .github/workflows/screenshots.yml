@@ -6,12 +6,13 @@ name: screenshots
 # (scripts/screenshot-proxy) injects it and the capture script points Chrome at
 # the proxy. The refreshed PNGs are committed back to the triggering branch.
 on:
-  # Continuous refresh: capture and commit the README screenshots every two
-  # hours. GitHub cron runs in UTC; minute 23 stays off the top-of-hour load
-  # spike GH docs warn about. Scheduled workflows fire only from the default
-  # branch, and GitHub auto-disables them after 60 days of repo inactivity.
+  # Daily refresh: capture and commit the README screenshots once a day at
+  # 00:23 UTC. GitHub cron runs in UTC; minute 23 stays off the top-of-hour
+  # load spike GH docs warn about. Scheduled workflows fire only from the
+  # default branch, and GitHub auto-disables them after 60 days of repo
+  # inactivity.
   schedule:
-    - cron: '23 */2 * * *'
+    - cron: '23 0 * * *'
   workflow_dispatch:
     inputs:
       commit:
@@ -19,7 +20,7 @@ on:
         type: boolean
         default: true
 
-# One capture run takes minutes, well inside the 2-hour cadence — but if
+# One capture run takes minutes, well inside the daily cadence — but if
 # runners stall, don't let crons stack into a backlog. A newer trigger
 # replaces the queued run instead of piling up behind it.
 concurrency:
