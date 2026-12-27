@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mail
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func totpAccountStore(t *testing.T) (*AccountStore, context.Context) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	s, err := NewAccountStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDefaultDomain("example.com")
+	if err := s.Create(context.Background(), "dana@example.com", "hash", "Dana", "mailbox"); err != nil {
+		t.Fatal(err)
+	}
+	return s, context.Background()
+}
+
+func TestSetTOTPSecretRefusesAnEnabledFactor(t *testing.T) {
+	s, ctx := totpAccountStore(t)
+	const email = "dana@example.com"
+	if err := s.SetTOTPSecret(ctx, email, "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableTOTP(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	before, enabled := s.TOTPStatus(ctx, email)
+	if !enabled || before == "" {
+		t.Fatal("fixture did not enable TOTP")
+	}
+
+	err := s.SetTOTPSecret(ctx, email, "KRSXG5CTMVRXEZLU")
+	if !errors.Is(err, ErrTOTPEnabled) {
+		t.Fatalf("SetTOTPSecret on an enabled factor returned %v, want ErrTOTPEnabled", err)
+	}
+	after, stillEnabled := s.TOTPStatus(ctx, email)
+	if !stillEnabled || after != before {
+		t.Errorf("a refused begin changed the factor: enabled=%v secret_changed=%v", stillEnabled, after != before)
+	}
+
+	// A second EnableTOTP must not turn a refused replacement into an active
+	// factor, and must not silently succeed on an already-enabled account.
+	if err := s.EnableTOTP(ctx, email); !errors.Is(err, ErrTOTPEnabled) {
+		t.Fatalf("EnableTOTP on an enabled factor returned %v, want ErrTOTPEnabled", err)
+	}
+}
+
+func TestSetTOTPSecretRefusesHandedOverMailbox(t *testing.T) {
+	s := handoverDB(t)
+	var err error
+	s, err = NewAccountStore(s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDefaultDomain("studio.test")
+	ctx := context.Background()
+	const (
+		enabledBox = "bob@studio.test"
+		pendingBox = "carol@studio.test"
+	)
+	for _, email := range []string{enabledBox, pendingBox} {
+		if err := s.Create(ctx, email, "hash", email, "mailbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetTOTPSecret(ctx, enabledBox, "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableTOTP(ctx, enabledBox); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.TOTPStatus(ctx, enabledBox)
+	if err := s.HandOver(ctx, enabledBox, "operator", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HandOver(ctx, pendingBox, "operator", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SetTOTPSecret(ctx, enabledBox, "KRSXG5CTMVRXEZLU"); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("SetTOTPSecret on a handed-over enabled mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+	if after, enabled := s.TOTPStatus(ctx, enabledBox); !enabled || after != before {
+		t.Errorf("handed-over mailbox's enabled factor changed: enabled=%v secret_changed=%v", enabled, after != before)
+	}
+	if err := s.SetTOTPSecret(ctx, pendingBox, "JBSWY3DPEHPK3PXP"); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("SetTOTPSecret on a handed-over mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+	if err := s.EnableTOTP(ctx, pendingBox); !errors.Is(err, ErrHandedOverAccount) {
+		t.Errorf("EnableTOTP on a handed-over mailbox returned %v, want ErrHandedOverAccount", err)
+	}
+	if _, enabled := s.TOTPStatus(ctx, pendingBox); enabled {
+		t.Error("a handed-over mailbox gained an enabled factor")
+	}
+}
+
+func TestTOTPEnrolmentStillWorksWhenDisabled(t *testing.T) {
+	s, ctx := totpAccountStore(t)
+	const email = "dana@example.com"
+	if err := s.SetTOTPSecret(ctx, email, "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	secret, enabled := s.TOTPStatus(ctx, email)
+	if secret == "" || enabled {
+		t.Fatalf("after begin: secret=%v enabled=%v, want a pending secret", secret != "", enabled)
+	}
+	if err := s.EnableTOTP(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	secret, enabled = s.TOTPStatus(ctx, email)
+	if secret == "" || !enabled {
+		t.Fatalf("after verify: secret=%v enabled=%v, want an enabled factor", secret != "", enabled)
+	}
+}

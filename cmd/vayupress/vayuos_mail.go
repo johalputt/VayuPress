@@ -2014,16 +2014,24 @@ func (a *App) handleVayuOSAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusForbidden, "private-mailbox", i18n.T(i18n.Lang(r.Context()), "This mailbox is private: only its holder can change its sign-in."), "")
 		return
 	}
+	if a.vayuMail.IsHandedOver(email) {
+		writeOSAccountTOTPError(w, r, vmail.ErrHandedOverAccount)
+		return
+	}
 	accts := a.vayuMail.Accounts()
 	switch in.Action {
 	case "begin":
+		if _, enabled := accts.TOTPStatus(r.Context(), email); enabled {
+			writeOSAccountTOTPError(w, r, vmail.ErrTOTPEnabled)
+			return
+		}
 		secret, err := totp.GenerateSecret()
 		if err != nil {
 			writeAPIError(w, r, 500, "totp-failed", i18n.T(i18n.Lang(r.Context()), "could not generate a secret"), "")
 			return
 		}
 		if err := accts.SetTOTPSecret(r.Context(), email, secret); err != nil {
-			writeAPIError(w, r, 400, "totp-failed", err.Error(), "")
+			writeOSAccountTOTPError(w, r, err)
 			return
 		}
 		uri := totp.ProvisioningURI(secret, a.vayuMail.Config().Domain, email)
@@ -2033,7 +2041,11 @@ func (a *App) handleVayuOSAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		// app auto-fills the account name on scan.
 		writeJSON(w, r, 200, map[string]string{"secret": secret, "uri": uri, "qr": qrDataURI(uri)})
 	case "verify":
-		secret, _ := accts.TOTPStatus(r.Context(), email)
+		secret, enabled := accts.TOTPStatus(r.Context(), email)
+		if enabled {
+			writeOSAccountTOTPError(w, r, vmail.ErrTOTPEnabled)
+			return
+		}
 		if secret == "" {
 			writeAPIError(w, r, 400, "totp-failed", i18n.T(i18n.Lang(r.Context()), "start enrolment first"), "")
 			return
@@ -2049,18 +2061,32 @@ func (a *App) handleVayuOSAccountTOTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := accts.EnableTOTP(r.Context(), email); err != nil {
-			writeAPIError(w, r, 400, "totp-failed", err.Error(), "")
+			writeOSAccountTOTPError(w, r, err)
 			return
 		}
 		writeJSON(w, r, 200, map[string]bool{"enabled": true})
 	case "disable":
 		if err := accts.DisableTOTP(r.Context(), email); err != nil {
-			writeAPIError(w, r, 400, "totp-failed", err.Error(), "")
+			writeOSAccountTOTPError(w, r, err)
 			return
 		}
 		writeJSON(w, r, 200, map[string]bool{"enabled": false})
 	default:
 		writeAPIError(w, r, 400, "validation_error", i18n.T(i18n.Lang(r.Context()), "unknown action"), "")
+	}
+}
+
+// writeOSAccountTOTPError gives the operator's mailbox panel the same state
+// refusals as the member endpoint while preserving its existing generic
+// "totp-failed" response for storage and bad-code errors.
+func writeOSAccountTOTPError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, vmail.ErrTOTPEnabled):
+		writeAPIError(w, r, http.StatusConflict, "totp-enabled", i18n.T(i18n.Lang(r.Context()), "two-factor is already enabled; turn it off before enrolling a new authenticator"), "")
+	case errors.Is(err, vmail.ErrHandedOverAccount):
+		writeAPIError(w, r, http.StatusForbidden, "mailbox-handed-over", i18n.T(i18n.Lang(r.Context()), "This mailbox has been handed over; its two-factor settings cannot be changed."), "")
+	default:
+		writeAPIError(w, r, http.StatusBadRequest, "totp-failed", err.Error(), "")
 	}
 }
 

@@ -137,9 +137,14 @@ func (s *AccountStore) openTOTP(stored string) string {
 	return pt
 }
 
-// errHandedOverAccount is returned by the account mutations an operator may no
+// ErrHandedOverAccount is returned by the account mutations an operator may no
 // longer perform on a mailbox that has been handed to its owner.
-var errHandedOverAccount = errors.New("vayumail: this mailbox has been handed over; the operator cannot change its credentials")
+var ErrHandedOverAccount = errors.New("vayumail: this mailbox has been handed over; the operator cannot change its credentials")
+
+// ErrTOTPEnabled is returned when enrolment is started for an account that
+// already enforces TOTP. Replacing the factor requires turning the current one
+// off with a valid code first; begin is for a new enrolment only.
+var ErrTOTPEnabled = errors.New("vayumail: two-factor authentication is already enabled")
 
 // SetDefaultDomain tells the store which domain a bare local part belongs to.
 func (s *AccountStore) SetDefaultDomain(d string) { s.defaultDomain = d }
@@ -835,7 +840,15 @@ func (s *AccountStore) RequireDeviceApproval(ctx context.Context, email string) 
 // SetTOTPSecret stores a freshly generated (not-yet-verified) secret for an
 // account and leaves 2FA disabled. EnableTOTP flips it on once a code is
 // verified, so an abandoned enrolment never locks the holder out.
+//
+// It is an enrolment start, not an administrative reset: an enabled factor is
+// never replaced or disabled here. Without that condition a hijacked member
+// session could POST the member begin endpoint and swap the factor for its own
+// authenticator without the current code that DisableTOTP demands.
 func (s *AccountStore) SetTOTPSecret(ctx context.Context, email, secret string) error {
+	if s.IsHandedOver(email) {
+		return ErrHandedOverAccount
+	}
 	if s.db == nil {
 		return errors.New("vayumail: no storage")
 	}
@@ -847,30 +860,71 @@ func (s *AccountStore) SetTOTPSecret(ctx context.Context, email, secret string) 
 		return err
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE vayumail_accounts SET totp_secret=?, totp_enabled=0 WHERE email=?`, stored, normEmail(email))
+		`UPDATE vayumail_accounts SET totp_secret=?, totp_enabled=0 WHERE email=? AND totp_enabled=0`, stored, normEmail(email))
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		enabled, err := s.totpEnabledFor(ctx, email)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			return ErrTOTPEnabled
+		}
 		return errors.New("no such account")
 	}
 	return nil
 }
 
-// EnableTOTP marks 2FA active for an account that already has a stored secret.
+// EnableTOTP marks 2FA active for an account whose enrolment is still pending.
 func (s *AccountStore) EnableTOTP(ctx context.Context, email string) error {
+	if s.IsHandedOver(email) {
+		return ErrHandedOverAccount
+	}
 	if s.db == nil {
 		return errors.New("vayumail: no storage")
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE vayumail_accounts SET totp_enabled=1 WHERE email=? AND totp_secret<>''`, normEmail(email))
+		`UPDATE vayumail_accounts SET totp_enabled=1 WHERE email=? AND totp_secret<>'' AND totp_enabled=0`, normEmail(email))
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		enabled, err := s.totpEnabledFor(ctx, email)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			return ErrTOTPEnabled
+		}
 		return errors.New("no enrolment in progress for this account")
 	}
 	return nil
+}
+
+// totpEnabledFor distinguishes the refusal causes after a conditional UPDATE
+// matched no row. A missing account reads as disabled and keeps the caller's
+// existing "no such account"/"no enrolment" error.
+func (s *AccountStore) totpEnabledFor(ctx context.Context, email string) (bool, error) {
+	var enabled int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT totp_enabled FROM vayumail_accounts WHERE email=?`, normEmail(email)).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return enabled == 1, nil
 }
 
 // DisableTOTP turns 2FA off and clears the stored secret.
@@ -882,7 +936,7 @@ func (s *AccountStore) DisableTOTP(ctx context.Context, email string) error {
 	// CLI, and a refusal that lives in one of them is a refusal somebody routes
 	// around without meaning to.
 	if s.IsHandedOver(email) {
-		return errHandedOverAccount
+		return ErrHandedOverAccount
 	}
 	if s.db == nil {
 		return errors.New("vayumail: no storage")

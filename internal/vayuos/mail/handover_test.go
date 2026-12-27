@@ -65,18 +65,18 @@ func TestAHandedOverMailboxRefusesTheOperatorEverywhereItCounts(t *testing.T) {
 	}
 
 	// The two moves that made "we cannot get into your account" false.
-	if err := s.DisableTOTP(ctx, mbox); err != errHandedOverAccount {
+	if err := s.DisableTOTP(ctx, mbox); err != ErrHandedOverAccount {
 		t.Errorf("clearing the second factor returned %v — an operator who can clear the code "+
 			"and reset the password can simply sign in as the client", err)
 	}
 	// Forwarding reads the mailbox without opening it, by copying every future
 	// message somewhere the operator chooses.
-	if err := s.SetForward(ctx, mbox, "operator@studio.test"); err != errHandedOverAccount {
+	if err := s.SetForward(ctx, mbox, "operator@studio.test"); err != ErrHandedOverAccount {
 		t.Errorf("setting auto-forward returned %v — this is the cheapest way to defeat a "+
 			"handover and it leaves the archive untouched, so nothing looks wrong", err)
 	}
 	// Clearing forwarding is not exfiltration, so it must stay available.
-	if err := s.SetForward(ctx, mbox, ""); err == errHandedOverAccount {
+	if err := s.SetForward(ctx, mbox, ""); err == ErrHandedOverAccount {
 		t.Error("clearing forwarding was refused; turning a leak OFF must never be blocked")
 	}
 }

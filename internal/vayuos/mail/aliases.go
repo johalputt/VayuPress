@@ -124,7 +124,7 @@ func (s *AccountStore) SetForward(ctx context.Context, email, forwardTo string) 
 	// The holder can still set their own forwarding: this refuses the operator's
 	// path, and the holder's requests do not pass through an operator session.
 	if strings.TrimSpace(forwardTo) != "" && s.IsHandedOver(email) {
-		return errHandedOverAccount
+		return ErrHandedOverAccount
 	}
 	if s.db == nil {
 		return errors.New("vayumail: no storage")
