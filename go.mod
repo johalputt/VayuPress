@@ -18,9 +18,9 @@ require (
 	github.com/corazawaf/coraza/v3 v3.9.0
 	github.com/digitorus/pkcs7 v0.0.0-20261207145846-7cfcfa4eef35
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
-	github.com/emersion/go-msgauth v0.7.1
+	github.com/emersion/go-msgauth v0.7.2
 	github.com/emersion/go-vcard v0.1.0
-	github.com/emersion/go-webdav v0.8.1
+	github.com/emersion/go-webdav v0.8.2
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-webauthn/webauthn v0.18.2
